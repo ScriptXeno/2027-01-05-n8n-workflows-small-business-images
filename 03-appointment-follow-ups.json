@@ -1,0 +1,198 @@
+{
+  "active": false,
+  "connections": {
+    "New Appointment Webhook": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Prepare Appointment",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Prepare Appointment": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Wait Until Reminder",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Send Appointment Reminder": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Wait Until Follow-up",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Wait Until Follow-up": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Send Follow-up Message",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Wait Until Reminder": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Send Appointment Reminder",
+            "type": "main"
+          }
+        ]
+      ]
+    }
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "name": "Appointment Follow-up Automation - Workflow 03",
+  "nodes": [
+    {
+      "id": "a31f8a01-7c21-4f00-9a01-000000000001",
+      "name": "New Appointment Webhook",
+      "parameters": {
+        "httpMethod": "POST",
+        "options": {},
+        "path": "appointment-followup-v3",
+        "responseMode": "onReceived"
+      },
+      "position": [
+        240,
+        300
+      ],
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "webhookId": "appointment-followup-v3"
+    },
+    {
+      "id": "a31f8a01-7c21-4f00-9a01-000000000002",
+      "name": "Prepare Appointment",
+      "parameters": {
+        "jsCode": "const input = $input.first().json.body ?? $input.first().json;\nconst name = input.name;\nconst phone = String(input.phone ?? '').replace(/\\D/g, '');\nconst appointmentTime = input.appointment_time;\nif (!name || !phone || !appointmentTime) throw new Error('Required fields: name, phone, appointment_time');\nconst appointment = new Date(appointmentTime);\nif (Number.isNaN(appointment.getTime())) throw new Error('appointment_time must be a valid ISO date/time');\nconst now = new Date();\nif (appointment <= now) throw new Error('Appointment must be in the future');\nconst reminder = new Date(appointment.getTime() - 24 * 60 * 60 * 1000);\nconst reminderAt = reminder > now ? reminder : now;\nconst followupAt = new Date(appointment.getTime() + 2 * 60 * 60 * 1000);\nconst appointment_label = DateTime.fromJSDate(appointment).setZone($now.zoneName).toFormat(\"cccc d LLLL 'at' h:mm a\");\nreturn [{json:{name,phone,appointment_time:appointment.toISOString(),appointment_label,reminderAt:reminderAt.toISOString(),followupAt:followupAt.toISOString(),service:input.service || 'your appointment',business_name:input.business_name || 'Our Team'}}];"
+      },
+      "position": [
+        460,
+        300
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "a31f8a01-7c21-4f00-9a01-000000000003",
+      "name": "Wait Until Reminder",
+      "parameters": {
+        "dateTime": "={{ $json.reminderAt }}",
+        "options": {},
+        "resume": "specificTime"
+      },
+      "position": [
+        680,
+        300
+      ],
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "webhookId": "wait-reminder-v3"
+    },
+    {
+      "id": "a31f8a01-7c21-4f00-9a01-000000000004",
+      "name": "Send Appointment Reminder",
+      "parameters": {
+        "contentType": "json",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer REPLACE_WITH_META_ACCESS_TOKEN"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "jsonBody": "={{ JSON.stringify({messaging_product:'whatsapp',to:$('Prepare Appointment').item.json.phone,type:'text',text:{body:'Hello '+$('Prepare Appointment').item.json.name+', this is a reminder about '+$('Prepare Appointment').item.json.service+'. Your appointment is on '+$('Prepare Appointment').item.json.appointment_label+'. Thank you, '+$('Prepare Appointment').item.json.business_name+'.'}}) }}",
+        "method": "POST",
+        "options": {},
+        "sendBody": true,
+        "sendHeaders": true,
+        "specifyBody": "json",
+        "url": "https://graph.facebook.com/v26.0/REPLACE_WITH_PHONE_NUMBER_ID/messages"
+      },
+      "position": [
+        900,
+        300
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2
+    },
+    {
+      "id": "a31f8a01-7c21-4f00-9a01-000000000005",
+      "name": "Wait Until Follow-up",
+      "parameters": {
+        "dateTime": "={{ $('Prepare Appointment').item.json.followupAt }}",
+        "options": {},
+        "resume": "specificTime"
+      },
+      "position": [
+        1120,
+        300
+      ],
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "webhookId": "wait-followup-v3"
+    },
+    {
+      "id": "a31f8a01-7c21-4f00-9a01-000000000006",
+      "name": "Send Follow-up Message",
+      "parameters": {
+        "contentType": "json",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer REPLACE_WITH_META_ACCESS_TOKEN"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "jsonBody": "={{ JSON.stringify({messaging_product:'whatsapp',to:$('Prepare Appointment').item.json.phone,type:'text',text:{body:'Hello '+$('Prepare Appointment').item.json.name+', thank you for choosing '+$('Prepare Appointment').item.json.business_name+'. We hope your appointment went well! Please let us know if you need any further assistance. We look forward to serving you again.'}}) }}",
+        "method": "POST",
+        "options": {},
+        "sendBody": true,
+        "sendHeaders": true,
+        "specifyBody": "json",
+        "url": "https://graph.facebook.com/v26.0/REPLACE_WITH_PHONE_NUMBER_ID/messages"
+      },
+      "position": [
+        1340,
+        300
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2
+    }
+  ],
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "UTC"
+  },
+  "tags": [],
+  "versionId": "a31f8a01-7c21-4f00-9a01-000000000007"
+}

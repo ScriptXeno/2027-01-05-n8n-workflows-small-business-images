@@ -1,0 +1,343 @@
+{
+  "name": "Invoice Reminder Automation",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "triggerAtHour": 9,
+              "triggerAtMinute": 0,
+              "daysInterval": 1
+            }
+          ]
+        }
+      },
+      "id": "bbffa7af-23ad-4de7-a0c8-fa83ee29ebda",
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "sheetId",
+              "name": "sheetId",
+              "type": "string",
+              "value": "YOUR_SHEET_ID"
+            },
+            {
+              "id": "businessName",
+              "name": "businessName",
+              "type": "string",
+              "value": "YOUR_COMPANY"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "mode": "manual",
+        "options": {}
+      },
+      "id": "5da434cf-26df-4347-b934-bbfddde79452",
+      "name": "Config - Edit These Values",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Config - Edit These Values').item.json.sheetId }}"
+        },
+        "operation": "read",
+        "options": {},
+        "resource": "sheet",
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Invoices"
+        }
+      },
+      "id": "1d735769-ee7e-496c-b7ef-a8a12798d2dc",
+      "name": "Read Invoices",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        300
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Classify each invoice and decide whether a reminder is due today.\n// Columns: invoice_id, client_name, client_email, amount, currency,\n// due_date (YYYY-MM-DD), status, payment_link, last_stage\n// $today is midnight in the workflow timezone (Settings > Timezone).\nconst business = $('Config - Edit These Values').first().json.businessName;\nconst out = [];\nfor (const item of $input.all()) {\n  const r = item.json;\n  const status = String(r.status || '').toLowerCase();\n  if (['paid', 'cancelled', 'void'].includes(status)) continue;\n  const due = DateTime.fromISO(String(r.due_date || ''), { zone: $today.zoneName });\n  if (!r.client_email || !due.isValid) {\n    out.push({ json: { ...r, should_send: 'false', skip_reason: 'missing email or invalid due_date' } });\n    continue;\n  }\n  const days = Math.round(due.startOf('day').diff($today, 'days').days);\n  const stages = { 3: 'due_in_3_days', 0: 'due_today', '-3': 'overdue_3_days', '-7': 'overdue_7_days' };\n  const stage = stages[days];\n  if (!stage) continue;\n  if (r.last_stage === stage) continue; // never send the same stage twice\n  const tone = days >= 0 ? 'friendly' : 'firm but polite';\n  out.push({ json: { ...r, days_until_due: days, stage, tone, should_send: 'true',\n    subject: `Invoice ${r.invoice_id} ${days >= 0 ? 'is due' : 'was due'} ${r.due_date}`,\n    message: `Hello ${r.client_name},\\n\\nThis is a ${tone} reminder about invoice ${r.invoice_id} for ${r.amount} ${r.currency}, due on ${r.due_date}.\\n\\nYou can pay here: ${r.payment_link || 'YOUR_PAYMENT_LINK'}\\n\\nIf you have already paid, please ignore this message and thank you.\\n\\nBest regards,\\n${business}` } });\n}\nreturn out;"
+      },
+      "id": "60877ab4-de71-41e1-9ec5-733e0d5440be",
+      "name": "Code - Classify",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "3e376dc5-a788-4054-ad4d-ad5c15ae53fa",
+              "leftValue": "={{ $json.should_send }}",
+              "operator": {
+                "operation": "equals",
+                "type": "string"
+              },
+              "rightValue": "true"
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          }
+        },
+        "options": {}
+      },
+      "id": "8ea48913-5a27-4b0d-a82f-9049207da7e7",
+      "name": "Should Send?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        880,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "emailType": "text",
+        "message": "={{ $json.message }}",
+        "operation": "send",
+        "options": {},
+        "resource": "message",
+        "sendTo": "={{ $json.client_email }}",
+        "subject": "={{ $json.subject }}"
+      },
+      "id": "871571ee-a052-4d35-93e6-52b03c66feb2",
+      "name": "Gmail - Send Email",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1100,
+        200
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 10000
+    },
+    {
+      "parameters": {
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "id": "={{ $('Code - Classify').item.json.invoice_id }}",
+            "stage": "={{ $('Code - Classify').item.json.stage }}",
+            "sent_at": "={{ $now.toISO() }}",
+            "email": "={{ $('Code - Classify').item.json.client_email }}"
+          }
+        },
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Config - Edit These Values').first().json.sheetId }}"
+        },
+        "operation": "append",
+        "options": {},
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Reminder Log"
+        }
+      },
+      "id": "5c3794e7-e903-4af0-99d2-ec3515100d2a",
+      "name": "Log Sent Reminder",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1320,
+        200
+      ],
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "columns": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [
+            "invoice_id"
+          ],
+          "schema": [
+            {
+              "id": "invoice_id",
+              "displayName": "invoice_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "last_stage",
+              "displayName": "last_stage",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "value": {
+            "invoice_id": "={{ $('Code - Classify').item.json.invoice_id }}",
+            "last_stage": "={{ $('Code - Classify').item.json.stage }}"
+          }
+        },
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Config - Edit These Values').first().json.sheetId }}"
+        },
+        "operation": "update",
+        "options": {},
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Invoices"
+        }
+      },
+      "id": "7f0c2a51-3b8e-4c1d-9a6f-2e5d8b4c1a07",
+      "name": "Mark Stage Sent",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1320,
+        400
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "content": "## Setup\n1. Replace YOUR_SHEET_ID and YOUR_COMPANY in the Config node, and set Settings > Timezone.\n2. Connect Google Sheets + Gmail credentials.\n3. Invoices tab columns: invoice_id, client_name, client_email, amount, currency, due_date, status, payment_link, last_stage.\n4. Reminder Log tab columns: id, stage, sent_at, email.\n5. Test with your own email first. Never activate before a manual test run.",
+        "height": 300,
+        "width": 420
+      },
+      "id": "e6be4540-52fb-4708-b10e-abd45f273ffd",
+      "name": "Setup Guide",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Config - Edit These Values",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config - Edit These Values": {
+      "main": [
+        [
+          {
+            "node": "Read Invoices",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Invoices": {
+      "main": [
+        [
+          {
+            "node": "Code - Classify",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code - Classify": {
+      "main": [
+        [
+          {
+            "node": "Should Send?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Should Send?": {
+      "main": [
+        [
+          {
+            "node": "Gmail - Send Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail - Send Email": {
+      "main": [
+        [
+          {
+            "node": "Log Sent Reminder",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Mark Stage Sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "UTC"
+  },
+  "pinData": {}
+}
